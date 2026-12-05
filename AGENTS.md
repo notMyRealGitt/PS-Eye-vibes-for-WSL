@@ -5,6 +5,44 @@ Latest repair: 2026-12-03. Automatic service execution after a full WSL restart
 and normal-user capture were verified on 2026-12-05. No manual driver load or
 service restart was needed during that verification.
 
+## Documentation rules
+
+Write user documentation around the tasks someone needs to complete. The
+README should briefly explain what the repo provides, then answer how to set
+up a newly cloned repo on a fresh PC and how to use the camera after a reboot.
+
+- Do not put verification dates, boot IDs, test-session reports, repair
+  transcripts, or summaries of specific code changes in the README or routine
+  user guides. Keep maintenance history and verification evidence in this file.
+  Avoid wording such as "verified on ...", "the earlier override was removed",
+  or "to reinstall the saved module" when explaining first-time setup.
+- Do not lead with "Try it now" or capture commands before the camera is
+  ready. Put prerequisites, installation, sharing, attachment, driver setup,
+  and capture in the order the user must perform them. Include a clear check
+  before proceeding to a step that depends on a working device.
+- Do not assume a fresh clone contains ignored artifacts, a compiled `.ko`,
+  installed system files, enabled services, or existing group membership.
+  Explain how to obtain or build the matching driver. State actual kernel and
+  architecture limits; a compatibility version belongs in setup instructions.
+- Do not mix first-time installation with routine startup. After-reboot
+  instructions should use automatic driver loading and repeat USB attachment.
+  Reinstalling or manually loading the driver is not a normal reboot step.
+  Explain kernel-update exceptions where they affect the user.
+- Do not present past recovery actions as routine configuration instructions
+  or prominent warnings in the README. For example, the `.wslconfig` rollback
+  history belongs here. Include configuration advice in user guides only when
+  it is needed for the current setup or a relevant troubleshooting case.
+- Identify where each command runs: Ubuntu, normal Windows PowerShell, or
+  Administrator PowerShell. Say when to keep a terminal or reconnect loop open
+  and how to stop a preview. Do not leave these prerequisites implicit.
+- Keep detailed driver builds in [docs/driver-setup.md](docs/driver-setup.md)
+  and the short reboot checklist in [docs/after-reboot.md](docs/after-reboot.md).
+  Link them from the README and keep shared commands consistent. Each guide
+  should give enough context to follow it without the conversation history.
+- Check documentation against the actual scripts and tracked files. Validate
+  links and command syntax; do not claim a fresh-PC or hardware test was run
+  merely because documentation checks passed.
+
 ## Critical: do not restore the VHD-only startup configuration
 
 WSL 2.5.7 rejects an explicit kernelModules setting while using its default

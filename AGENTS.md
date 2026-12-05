@@ -174,6 +174,39 @@ normal escalation mechanism before drawing conclusions. Host administration
 worked through wsl.exe --distribution Ubuntu-24.04 --user root --exec ....
 Passwordless sudo was unavailable; never collect the user's password.
 
+## Usage example checks: 2026-12-05
+
+- Usage and dependencies for the expanded examples are in `examples/README.md`.
+  All camera tests ran as normal user stfn, outside the agent sandbox. The
+  existing driver service was active before testing; no driver installation,
+  service restart, package installation, or Windows configuration edit was needed.
+  The camera was Shared and was attached once using its hardware ID.
+- Python's FFmpeg frame example captured 150 grayscale frames and saved a PGM.
+  Its raw output uses a regular timestamp grid without dropping frames because
+  passing through USB timestamps produced duplicate-DTS warnings. The corrected
+  live run completed without those warnings. A synthetic-file snapshot matched
+  FFmpeg's decoded pixels exactly.
+- C++ built with C++17, `-Wall -Wextra -Wpedantic`, and OpenCV 4.6.0 without
+  compiler warnings. Live headless and windowed edge processing each completed
+  60 frames; file processing also passed. A live edge PNG was visually inspected.
+  Windowed execution emitted a Qt warning about `/run/user/1000` being 0755;
+  capture and output still succeeded. No runtime-directory permissions were changed.
+- Python's GStreamer mirror preview completed 60 live frames. The shell
+  GStreamer preview opened and stopped with SIGINT/EOS. A three-second WebM
+  recording contained 90 VP8 frames at 320×240 and passed strict normalized
+  decoding. Runtime GStreamer version was 1.24.2.
+- Time-lapse captured three PNGs at one-second intervals. A PNG was visually
+  inspected, and assembly produced a three-frame H.264 MP4 at 10 fps. Outputs
+  and the test binary are retained under ignored `artifacts/examples-check/`.
+  Missing-device, invalid-number, and existing-output rejection paths passed.
+  Documentation links, shell snippets, and Python syntax were checked.
+- The C++ GStreamer `appsink` example also built without compiler warnings and
+  captured 150 live frames, saving `artifacts/examples-check/cpp-gstreamer-live.pgm`.
+  A 30-frame synthetic run, PGM pixel-size checks, Ctrl+C with snapshot saving,
+  invalid inputs, camera-open errors, and overwrite protection passed. Its binary
+  is `artifacts/bin/gstreamer-frames`. The examples guide has eight numbered
+  sections; its TOC anchors, local links, and shell snippets were checked.
+
 ## Verified capture and build record
 
 - November 8: recognizable still, 32.000-second FFV1 clip / 959 decoded frames,

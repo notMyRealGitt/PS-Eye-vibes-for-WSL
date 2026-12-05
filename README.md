@@ -171,6 +171,20 @@ path, identify its capture node with `v4l2-ctl --list-devices` and set `CAM`:
 CAM=/dev/video1 bash examples/camera.sh preview
 ```
 
+For more ways to use the camera, see the [examples guide](examples/README.md):
+
+| Example | What it does |
+| --- | --- |
+| [Python + FFmpeg](examples/python/ffmpeg_frames.py) | Read raw frames, measure brightness and motion, save a grayscale image |
+| [Python + GStreamer](examples/python/gstreamer_mirror.py) | Build a pipeline and show a mirrored preview |
+| [C++ + OpenCV](examples/cpp/opencv_preview.cpp) | Preview video, toggle edge detection, save PNG snapshots |
+| [C++ + GStreamer](examples/cpp/gstreamer_frames.cpp) | Read frames through appsink, measure brightness, save a grayscale image |
+| [GStreamer](examples/gstreamer.sh) | Preview video or record a VP8 WebM clip |
+| [FFmpeg time-lapse](examples/ffmpeg-timelapse.sh) | Capture a photo sequence at regular intervals |
+
+The guide includes dependencies, build commands, and examples for processing
+saved footage without a camera or display.
+
 ## Troubleshooting
 
 - **Camera missing from `lsusb`:** run `usbipd list` in another PowerShell

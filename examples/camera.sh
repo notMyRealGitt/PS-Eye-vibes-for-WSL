@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Simple PS Eye examples using FFmpeg and V4L2. No additional packages needed.
+# Preview the PS Eye, take a PNG photo, or record lossless video with FFmpeg.
 set -euo pipefail
 
 usage() {

@@ -1,0 +1,12 @@
+[Unit]
+Description=Load the PS Eye camera driver for the running WSL kernel
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ps-eye-load-driver
+RemainAfterExit=yes
+TimeoutStartSec=10s
+
+[Install]
+WantedBy=multi-user.target

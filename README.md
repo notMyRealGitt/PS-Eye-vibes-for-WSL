@@ -1,56 +1,71 @@
 # PS Eye in WSL
 
-The PS Eye (`1415:2000`) uses usbipd-win passthrough and Linux's existing
-OV534 driver to provide a V4L2 camera. Verified on 2026-11-08: a recognizable
-still, 32-second recording (959 frames), and WSLg software preview at
-320×240 / 30 fps. **Persistence after a WSL restart still needs verification.**
+Access the PS Eye (`1415:2000`) through Linux's OV534/V4L2 driver.
+Verified after restart on 2026-12-05: automatic driver loading, photo, and
+10-second video (300 frames) at 320×240 / 30 fps.
 
-## Restart and attach
+## Try it now
 
-Save work in all WSL distributions, then run in Windows PowerShell:
+From this repo in Ubuntu, run one example at a time:
 
-```powershell
-wsl --shutdown
+```bash
+bash examples/camera.sh preview   # live window; quit with q
+bash examples/camera.sh photo     # save a PNG
+bash examples/camera.sh record    # save 10 seconds of video
 ```
 
-Reopen Ubuntu and keep its terminal open. In normal Windows PowerShell:
+Files go into `artifacts/captures/` with timestamped names. Recording uses
+lossless FFV1 in an MKV file, without audio. Existing files are never overwritten.
+
+To choose a filename and recording length:
+
+```bash
+bash examples/camera.sh photo artifacts/my-photo.png
+bash examples/camera.sh record artifacts/my-video.mkv 30
+```
+
+The [example script](examples/camera.sh) contains the FFmpeg/ffplay commands.
+Set `CAM=/dev/video1` before a command to select a different capture node;
+use `v4l2-ctl --list-devices` to identify it.
+
+## Attach after reboot or reconnection
+
+Keep Ubuntu open, then run in normal Windows PowerShell:
 
 ```powershell
 $Usbipd = "$env:ProgramFiles\usbipd-win\usbipd.exe"
-& $Usbipd list
-& $Usbipd attach --wsl --busid 1-6
+& $Usbipd attach --wsl --hardware-id 1415:2000 --auto-attach
 ```
 
-Use the BUSID for `1415:2000` from the list; `1-6` was its last observed ID.
-Reattach after each WSL restart or USB reconnection. Initial sharing is already
-configured.
+Leave this command running while you use the camera in Ubuntu.
+Ctrl+C stops the reconnect loop. For a one-time attachment, omit `--auto-attach`.
 
-## Check and preview in Ubuntu
+If it reports **Not shared**, run this once in **Administrator PowerShell**,
+then retry attachment in the normal window:
+
+```powershell
+& "$env:ProgramFiles\usbipd-win\usbipd.exe" bind --hardware-id 1415:2000
+```
+
+## Driver startup
+
+An optional Ubuntu systemd service loads the saved module after Linux starts:
 
 ```bash
-uname -r
-modinfo -F filename gspca_ov534
+systemctl status ps-eye-driver.service --no-pager
 v4l2-ctl --list-devices
-
-CAM=/dev/v4l/by-id/usb-OmniVision_Technologies__Inc._USB_Camera-B4.09.24.1-video-index0
-SDL_RENDER_DRIVER=software ffplay -hide_banner -f v4l2 \
-  -input_format yuyv422 -video_size 320x240 -framerate 30 -i "$CAM"
 ```
 
-Expect kernel `6.6.87.1-microsoft-standard-WSL2`, a module path under
-`updates/`, and a capture device (previously `/dev/video0`). Close preview
-with `q`; use one camera application at a time.
+Automatic loading after a WSL restart was verified on 2026-12-05.
+To reinstall it using the saved module:
 
-## Files to keep
+```bash
+sudo bash scripts/install-driver.sh
+```
 
-- Windows: `%USERPROFILE%\.wslconfig` and
-  `%USERPROFILE%\PS-Eye-WSL\ps-eye-stock-modules.vhdx`.
-- This repo: the saved kernel configuration in `config/`, WSL configuration
-  template, packaging script in `scripts/`, and [agent rebuild notes](AGENTS.md).
-- `artifacts/stock-6.6.87.1/` holds local modules, build records, and test captures.
-  It is ignored by Git; binaries must be backed up separately or rebuilt.
+**Leave `kernel` and `kernelModules` unset in Windows' `.wslconfig`.**
+The earlier module-only override prevented WSL startup and has been removed.
 
-The module image matches this exact kernel. Before a WSL kernel update, remove
-the `kernelModules` setting or prepare a matching replacement. To undo module
-deployment, remove that setting while preserving other `.wslconfig` entries,
-then restart WSL.
+The module is stored under `/usr/local/lib/ps-eye/<kernel-release>/`.
+Kernel updates may require a matching replacement module; the loader will not
+try the old one on a different kernel. Build and recovery details are in [AGENTS.md](AGENTS.md).

@@ -1,139 +1,192 @@
 # Agent handoff: PS Eye / WSL maintenance
 
-This file is intended for future agents. Keep README.md focused on ordinary use.
-Update the verification status after the user tests a restart. The snapshot below
-records work on 2026-11-08; inspect the actual host before troubleshooting.
+Keep README.md focused on ordinary use. Inspect current state before acting.
+Latest repair: 2026-12-03. Automatic service execution after a full WSL restart
+and normal-user capture were verified on 2026-12-05. No manual driver load or
+service restart was needed during that verification.
 
-## Implemented setup
+## Critical: do not restore the VHD-only startup configuration
 
-- Camera: PS Eye USB ID `1415:2000`; last Windows BUSID `1-6` (can change).
-- Windows: installed usbipd-win 5.3.0 through winget's interactive installer.
-  Shared only this camera with elevated `usbipd bind`, then attached to WSL.
-  Sharing is persistent; attachment must be repeated after restart/reconnection.
-- WSL: Ubuntu-24.04, Ubuntu 24.04.4, x86_64,
-  `6.6.87.1-microsoft-standard-WSL2`. Microsoft kernel image retained.
-- The vendor configuration omitted `USB_GSPCA_OV534`; GSPCA core, V4L2, and
-  videobuf dependencies were available. Built the existing in-tree driver from
-  pinned Microsoft source. No new driver/application code was written.
-- Build packages installed: flex, bison, dwarves/pahole, libssl-dev, cpio,
-  qemu-utils, gcc-13-plugin-dev; v4l-utils for inspection. build-essential,
-  libelf-dev, Git, kmod, usbutils, FFmpeg/ffplay were already available.
-  Package dependencies also updated OpenSSL. User stfn already belonged to video.
-- Temporarily inserted only `gspca_ov534.ko` after `modprobe gspca_main`.
-  Runtime driver `ov534` created `/dev/video0`, owned root:video mode 0660
-  after udev settled. Normal-user capture succeeded.
-- Device by-id path:
+WSL 2.5.7 rejects an explicit kernelModules setting while using its default
+kernel, raising WSL_E_CUSTOM_KERNEL_NOT_FOUND before the VM starts.
+The [WSL source guard](https://github.com/microsoft/WSL/blob/master/src/windows/service/exe/WslCoreVm.cpp)
+explicitly rejects this combination. A missing kernelModules entry is
+**intentional**, not a configuration defect.
+
+The user's November 14 recovery transcript establishes that this happened on
+this PC. Removing that setting recovered WSL. A separate Windows checkout had
+the correct rollback notes; this WSL checkout still had the outdated recipe.
+
+On December 3, the agent mistakenly restored the same invalid setting before
+receiving that transcript. It has now been removed again, preserving other keys.
+The actual `C:\Users\stfn\.wslconfig` contains only `[wsl2]`.
+Do not restore the invalid-config backup wholesale:
+
+- November recovery backup:
+  `C:\Users\stfn\.wslconfig.before-kernelModules-rollback-20261114-1155.bak`.
+- Safe header-only config saved before the mistaken restoration:
+  `C:\Users\stfn\.wslconfig.pseye-backup-20261203-195537`.
+- Invalid config saved during the final correction:
+  `C:\Users\stfn\.wslconfig.pseye-invalid-config-20261203-203944.bak`.
+
+This setup now uses runtime loading after Ubuntu starts. Do not add kernel=,
+kernelModules=, or a custom kernel to fix it. A custom kernel + matching VHDX
+would be a different, separately validated project. The old VHDX remains only
+as an unused artifact; it is not needed for camera startup.
+
+## Post-restart verification: 2026-12-05
+
+- New boot ID: `ffe65279-ce1d-4c00-b284-305fe79b7ae6`, same stock kernel
+  `6.6.87.1-microsoft-standard-WSL2`.
+- This boot's service journal records automatic loading at 10:54:40–10:54:41
+  CET, PID 194: "PS Eye driver loaded". The service was enabled, active/exited,
+  Result=success, ExecMainStatus=0. The module was present in /sys/module before
+  any attachment/capture checks. No installer, manual insmod, or service start
+  was invoked for this verification.
+- Windows configuration still had no active kernel or kernelModules overrides.
+- Camera initially showed Shared, not Attached, with no Linux USB camera/node.
+  Reattached once using `--hardware-id 1415:2000`; the already loaded driver
+  probed it. This was an attachment issue, not a driver startup failure.
+- Normal-user photo and 10-second FFV1 recording passed: 300 decoded frames,
+  320×240, 30 fps. Photo visually inspected. Strict decode with the regular
+  output timestamp grid completed without warnings; original recording retained.
+- Outputs under `artifacts/captures/`: `photo-20261205-110006.png`,
+  `video-20261205-110010.mkv`, and its `.probe.json` / `.decode.log` files.
+
+## Current implementation
+
+- Windows: usbipd-win 5.3.0. Camera USB ID 1415:2000; last BUSID 1-12.
+  It moved from port 1-6, so the new device instance was shared on December 3.
+  Old disconnected sharing records were retained. Only the PS Eye was shared.
+- Ubuntu-24.04, Ubuntu 24.04.4, x86_64, stock Microsoft kernel
+  `6.6.87.1-microsoft-standard-WSL2`. /etc/wsl.conf already has
+  [boot] systemd=true and was not changed by this repair.
+- Driver: existing Linux gspca_ov534 / USB driver ov534. No driver source changes.
+  Core GSPCA/V4L2 dependencies are provided by the stock module tree.
+- Installed module:
+  `/usr/local/lib/ps-eye/6.6.87.1-microsoft-standard-WSL2/gspca_ov534.ko`.
+  Root:root, mode 0644. It is a persistent Ubuntu file, independent of /tmp or
+  this checkout.
+- Loader: `/usr/local/sbin/ps-eye-load-driver`, root:root mode 0755,
+  installed from scripts/load-driver.sh.
+- Unit: `/etc/systemd/system/ps-eye-driver.service`, root:root mode 0644,
+  installed from config/ps-eye-driver.service and enabled for multi-user.target.
+  Type=oneshot, RemainAfterExit=yes, TimeoutStartSec=10s. It is WantedBy, not a
+  required dependency of the boot target. It uses neither /etc/wsl.conf's boot
+  command nor Windows kernel overrides.
+- The loader is idempotent, selects a module by the actual uname -r, checks
+  vermagic, loads installed dependencies with modprobe, then uses absolute-path
+  insmod and bounded udev settling. It keeps normal ABI/CRC checks enabled.
+  If no module exists for a new kernel, it logs a skip rather than loading the
+  old one. Other load failures appear in the service journal.
+- Confirmed fresh load by stopping the service, unloading the unused subdriver,
+  and starting the service again. Confirmed /sys/module/gspca_ov534, a successful
+  active/exited service, enabled startup, root-owned files, and unchanged hash.
+  A second direct loader invocation reported already loaded. Normal
+  multi-user.target remained active. Installer rejected a different driver name
+  before changing the installed binary. A subsequent normal-user photo capture
+  passed and was visually inspected. These December 3 checks were followed by
+  successful post-restart verification on December 5, recorded above.
+- USB capture node was /dev/video0, root:video mode 0660 after udev settled.
+  User stfn already belongs to video.
+  Stable path:
   `/dev/v4l/by-id/usb-OmniVision_Technologies__Inc._USB_Camera-B4.09.24.1-video-index0`.
-- Persistent image contains the original stock module tree plus the tested
-  driver under `updates/`, with indexes regenerated by depmod.
 
-## Persistence and retained files
+Default installer command, from this checkout:
 
-Windows deployment:
-`C:\Users\stfn\PS-Eye-WSL\ps-eye-stock-modules.vhdx`.
-Created the previously absent `C:\Users\stfn\.wslconfig`:
-
-```ini
-[wsl2]
-kernelModules=C:\\Users\\stfn\\PS-Eye-WSL\\ps-eye-stock-modules.vhdx
+```bash
+sudo bash scripts/install-driver.sh
 ```
 
-No `kernel=` override was added. Restart activation has **not** been verified.
-Changing this setting affects the shared WSL 2 VM; shutdown stops all its
-distributions and this agent session. Follow README restart steps with the user.
+It can instead accept an explicit matching gspca_ov534.ko path. It checks name
+and release before installation and retains a backup if replacing a different
+installed binary. It does not edit Windows configuration or /etc/wsl.conf.
+Requires an already working systemd session, as present on this host.
 
-Reproduction inputs to keep in version control:
+## Troubleshoot in this order
 
-- `config/stock-6.6.87.1.config`: original /proc/config.gz snapshot,
-  before enabling the extra camera driver.
-- `config/wslconfig.example`: Windows deployment template; replace WINDOWS_USER
-  and merge into existing configuration rather than overwriting unrelated keys.
-- `scripts/package-modules.sh`: saved, parameterized version of the mount-free
-  packaging script used during setup. It refuses existing output images,
-  verifies the module release, checks ext4 and raw-to-VHDX equivalence, and
-  writes the module/image checksums. It does not install or activate anything.
+1. If WSL refuses to start, inspect Windows .wslconfig first. Keep this setup
+   on the stock kernel without kernelModules. Preserve unrelated settings.
+2. In Ubuntu, check uname -r, systemctl status ps-eye-driver.service,
+   journalctl -u ps-eye-driver.service, and /sys/module/gspca_ov534.
+   modinfo by module name can legitimately fail: this additional module is
+   loaded from /usr/local/lib, not installed in /lib/modules' index.
+   Use modinfo on the absolute installed .ko path.
+3. Check Windows usbipd list, then Linux lsusb -d 1415:2000, lsusb -t,
+   v4l2-ctl --list-devices, device ownership, and fresh dmesg.
+   Missing USB enumeration is a transport/attachment problem, not a rebuild cue.
+4. If capture works but preview fails, test display separately. WSLg software
+   rendering is verified; hardware rendering is not established.
+5. After a WSL kernel update, check native OV534 support before rebuilding. If
+   still absent, build/install a matching module. Never rename an old module
+   into a new release directory, force-load it, or change kernel ABI checks to
+   bypass rejection.
 
-Ignored local outputs: `artifacts/stock-6.6.87.1/` contains deployed/original
-modules, Module.symvers, original/final configs and diff, source commit, build
-log, package script/log, raw image, VHDX, hashes, frame.png, modest-test.mkv,
-frame hashes/timestamps, capture validation JSON, and decode logs.
-The original packaging script in that directory uses absolute paths; prefer
-the saved script under scripts/ for reproduction.
+Use README's hardware-id attach command. The ID avoids stale BUSIDs.
+USB/IP disconnected while idle on December 3 even though Ubuntu remained
+running. usbipd-win's Application log recorded client releases. The cause is
+unknown. A foreground --auto-attach loop detected a later disconnect and
+reattached successfully; README recommends that mode. The temporary test loop
+was stopped; no scheduled task or new Windows auto-attach service was added.
+Reconnecting does not rescue a reader that already lost its device; rerun it.
 
-Original source/build tree: `/tmp/pseye-kernel-6.6.87.1`.
-Do not depend on /tmp surviving cleanup; source can be downloaded again.
-The deployed VHDX SHA-256 was verified on both Linux and Windows:
+The agent sandbox can block Windows interop (UtilBindVsockAnyPort) and libusb
+(-99), and expose altered groups/readonly mounts. Check the actual host via the
+normal escalation mechanism before drawing conclusions. Host administration
+worked through wsl.exe --distribution Ubuntu-24.04 --user root --exec ....
+Passwordless sudo was unavailable; never collect the user's password.
+
+## Verified capture and build record
+
+- November 8: recognizable still, 32.000-second FFV1 clip / 959 decoded frames,
+  959 unique frame hashes. Three zero timestamp intervals, none backwards,
+  maximum gap 67 ms. Direct null-muxer DTS warnings concerned timestamps;
+  strict decoding on a regular output timestamp grid logged no codec errors.
+- December 3: examples/camera.sh photo, record, and software preview passed.
+  Recording: 10.000 seconds / 300 frames, 320×240 at 30 fps. Strict normalized
+  decode passed. Captures are in ignored artifacts/captures/. Missing-device,
+  invalid-duration, and overwrite protection paths were also exercised.
+- Only the modest 320×240 YUYV 30 fps mode was tested. Camera also advertises
+  640×480 and raw Bayer; higher rates, latency and long-term stability unmeasured.
+- Original module load warned about BTF referencing a rebuilt kernel's type
+  table. The deployed copy has only .BTF/.BTF.ext removed. Executable .text and
+  imported CRCs were compared before/after and are identical. The loader
+  accepted the module without forcing checks and no new BTF warning.
+- USB/IP status -104 on reader shutdown was consistent with URB cancellation;
+  it was not evidence of a mid-recording failure. Two build objtool warnings
+  concerned the unrelated AMD KVM module.
+
+Installed/deployed .ko SHA-256:
 
 ```text
-a4a4c4d54a41e53a649c2d2c02887373e770e8b7f8e0a3e528588568b5844ad1
+d3d05b1b9dc531ccbbc8f5371b0f25021605b2ae009e408505f91361c58c68ce
 ```
 
-A rebuild can have a different image hash due to filesystem UUIDs and timestamps.
+Original source was /tmp/pseye-kernel-6.6.87.1 (do not depend on it surviving).
+Pinned Microsoft tag linux-msft-wsl-6.6.87.1,
+commit 7573ea4347d2adc267f3de8852ecca885ec2cc9d.
+Tools: GCC 13.3.0, binutils 2.42, pahole 1.25; vendor kernel reported GCC 11.2.
+Original configuration is saved in config/stock-6.6.87.1.config.
+Ignored artifacts/stock-6.6.87.1/ retains both module variants, Module.symvers,
+running/build configs and diff, commit, build log, test clips/images, hashes and
+timestamps, and legacy VHDX/raw images. scripts/package-modules.sh is a legacy
+artifact utility, not a startup/install path. The unsafe wslconfig.example was
+deleted.
 
-## Verified results and known quirks
+Build/inspection packages already installed: build-essential, flex, bison,
+dwarves/pahole, libssl-dev, libelf-dev, cpio, gcc-13-plugin-dev, Git, kmod,
+usbutils, v4l-utils, FFmpeg/ffplay. qemu-utils is only for legacy image packaging.
+No packages were installed during the December repair.
 
-- Camera advertises 320×240 and 640×480 YUYV and raw Bayer modes.
-  Only 320×240 YUYV at 30 fps was tested; higher rates/latency are unmeasured.
-- Recognizable PNG inspected. FFV1 capture: 32.000 seconds, 959 decoded frames,
-  959 unique frame hashes, no identical consecutive images.
-- Three zero timestamp intervals, none backwards, maximum gap 67 ms.
-  Direct decode-to-null logs duplicate DTS warnings, not codec corruption.
-  Strict decoding with a regular output timestamp grid has an empty error log.
-  Retain the original recording/timestamps; do not describe timing as flawless.
-- WSLg software preview worked. Bound a live ffplay run with external timeout;
-  code 124 reflects that limit. Hardware rendering was not established.
-  Use the README command without ffplay -t for interactive preview.
-- First module load passed normal CRC checks but warned about split BTF metadata
-  based on the rebuilt vmlinux rather than the vendor kernel. Removed only .BTF
-  and .BTF.ext from a deployment copy and reloaded successfully without a new
-  warning. Executable .text and imported CRCs were identical before/after.
-  Keep kernel BTF/configuration enabled; never force module loading.
-- Temporary, unindexed modules must be unloaded with `rmmod gspca_ov534`;
-  `modprobe -r` failed to find this manual insertion before persistent indexing.
-- USB/IP URB unlink status -104 occurred when capture readers closed, consistent
-  with cancellation. No mid-recording USB failure was observed.
-- The full build emitted two unrelated AMD KVM objtool warnings.
+## Rebuild only when needed
 
-## Troubleshooting sequence
+For the exact recorded x86_64 kernel, use a fresh build/output directory.
+For another kernel, select matching source/configuration again; this snapshot
+is not generic. Keep the release/configuration and normal loader checks aligned.
+CONFIG_MODVERSIONS=y requires matching symbol CRCs; modules_prepare alone is
+insufficient, so the original work used a full build.
 
-Check `uname -r`, Windows usbipd state, `lsusb -d 1415:2000`, `lsusb -t`,
-`lsmod`, `modinfo gspca_ov534`, device identity/permissions, and fresh dmesg.
-Before the first persistent activation, modinfo can fail while the manually
-inserted module is present in lsmod. The stock /proc/config.gz still says the
-subdriver is disabled even when an additional module is loaded.
-
-For this exact kernel after activation, modinfo should resolve updates/.
-Missing USB enumeration is an attachment issue; a driver rebuild cannot fix it.
-If the node is inaccessible immediately after load, wait for udev to settle.
-Use a normal shell to verify group membership and device access.
-
-The agent sandbox previously blocked Windows interop with UtilBindVsockAnyPort
-and libusb initialization with -99, and exposed altered groups/readonly mounts.
-These were sandbox limitations, not camera incompatibility. Use the normal
-escalation mechanism for necessary host checks. Host administration worked via
-`wsl.exe --distribution Ubuntu-24.04 --user root --exec ...`; passwordless sudo
-was unavailable. Never ask for or collect the user's password.
-
-If capture works but preview fails, test display independently. The implemented
-route needs no Zadig/WinUSB replacement, DirectShow filter, forwarding server,
-or custom firewall rule beyond usbipd's installer defaults. Untested fallback
-plans were removed; investigate new failures before choosing another route.
-
-## Rebuild for the exact recorded kernel
-
-This is a recipe from the successful build, not an unattended installer.
-Do not execute a large rebuild just to diagnose USB attachment.
-For a different kernel, choose matching source/configuration again and review
-ABI requirements; this snapshot is not a generic WSL kernel configuration.
-
-For a fresh Windows host, install with
-`winget install --interactive --exact --id dorssel.usbipd-win --source winget`,
-then use elevated `usbipd bind --busid ACTUAL_BUSID` once for the identified
-camera. Follow README attachment steps in normal PowerShell afterward.
-
-Install missing prerequisites from the package list above. Original build tools:
-GCC 13.3.0, binutils 2.42, pahole 1.25; vendor kernel reported GCC 11.2.0.
-Use a fresh build/output directory and start from the repo root:
+From the repo root:
 
 ```bash
 test "$(uname -r)" = 6.6.87.1-microsoft-standard-WSL2 || exit 1
@@ -154,11 +207,9 @@ scripts/diffconfig config.running .config
 make -s LOCALVERSION= kernelrelease
 ```
 
-Review the diff before continuing. Expected functional change:
-USB_GSPCA_OV534 n -> m; toolchain capability/metadata differences were also
-present in the successful build. Release must equal uname -r.
-With CONFIG_MODVERSIONS=y, modules_prepare alone does not produce needed CRCs;
-the original work used a full build:
+Review the diff: expected functional change is USB_GSPCA_OV534 n -> m.
+Toolchain metadata/capability changes occurred in the successful build.
+Keep compatibility/security options; do not silently accept unrelated changes.
 
 ```bash
 make -j12 LOCALVERSION= > build.log 2>&1
@@ -171,68 +222,32 @@ objcopy --remove-section .BTF --remove-section .BTF.ext \
 cp Module.symvers config.running build.log "$out/"
 cp .config "$out/config.build"
 scripts/diffconfig config.running .config > "$out/config.diff"
-modinfo -F vermagic "$out/gspca_ov534.ko"
-modinfo -F vermagic gspca_main
-sudo modprobe gspca_main
-sudo insmod "$out/gspca_ov534.ko"
-sudo udevadm settle
-v4l2-ctl --list-devices
 ```
 
-If the module is already loaded, close readers and unload it with rmmod before
-the insertion. Check dmesg for CRC/format/symbol errors; never bypass them.
-Verify a still and sustained capture using the identified camera node before
-persistent deployment. Example capture, preserving source timestamps:
+Before installing a new build, close readers, stop the startup service, and
+unload the unused subdriver if necessary. Temporarily load gspca_main and insert
+the new .ko by absolute path with normal checks, then settle udev. Verify a still
+and sustained modest-mode capture before enabling that binary at startup:
 
 ```bash
-timeout 45s ffmpeg -hide_banner -nostdin -n -f v4l2 \
-  -input_format yuyv422 -video_size 320x240 -framerate 30 -i "$CAM" \
-  -t 32 -an -fps_mode passthrough -c:v ffv1 "$out/test.mkv"
-ffprobe -v error -count_frames -select_streams v:0 \
-  -show_entries stream=width,height,avg_frame_rate,nb_read_frames:format=duration \
-  "$out/test.mkv"
-ffmpeg -hide_banner -v warning -xerror -err_detect explode -i "$out/test.mkv" \
-  -an -vf 'setpts=N/(30*TB)' -fps_mode passthrough -f null -
+sudo bash "$repo/scripts/install-driver.sh" "$out/gspca_ov534.ko"
 ```
 
-Set CAM from the confirmed device listing (README shows this unit's by-id path).
-The timestamp filter is for codec validation only, not a measurement of source
-timing. Inspect the scene and motion; a valid file alone is insufficient.
+The installer does not replace a module already loaded in memory. Do not unload
+a camera another application is using.
+Do not install the rebuilt bzImage or configure a modules VHDX.
 
-After capture passes, stage the existing matching module tree and add the tested
-module. Keep the stock dependencies; do not package only the camera module:
+## Rollback and sources
 
-```bash
-release=$(uname -r)
-stock=$(readlink -f "/lib/modules/$release")
-stage="$build/module-stage-stock"
-mkdir -p "$stage/lib/modules/$release"
-find "$stock" -mindepth 1 -maxdepth 1 \
-  ! -name lost+found ! -name rw ! -name build ! -name source \
-  -exec cp -a --no-preserve=ownership -t "$stage/lib/modules/$release/" -- {} +
-install -Dm644 "$out/gspca_ov534.ko" \
-  "$stage/lib/modules/$release/updates/gspca_ov534.ko"
-depmod -b "$stage" "$release"
-modinfo -b "$stage" -k "$release" gspca_ov534
-bash "$repo/scripts/package-modules.sh" "$stage" "$release" "$out"
-```
-
-Copy the resulting VHDX to the Windows deployment folder, preserving any existing
-deployed image before replacement. Merge config/wslconfig.example into the
-current .wslconfig. Preserve other settings and record prior values.
-Do not install the rebuilt bzImage: only the extra module is needed for this host.
-
-## Rollback and references
-
-Remove only kernelModules from .wslconfig (or restore its previous value),
-save work and restart WSL. Preserve unrelated configuration added later.
-Detach the camera with usbipd using its actual current BUSID. Elevated
-usbipd unbind also removes persistent USB sharing if wanted.
+`sudo systemctl disable --now ps-eye-driver.service` disables automatic loading.
+It does not remove a module already loaded in the shared kernel. Close readers,
+then use `sudo rmmod gspca_ov534` if an immediate unload is wanted.
+Keep Windows .wslconfig free of this project's kernel/kernelModules overrides.
 Leave binaries/build records available for diagnosis.
 
-Primary references:
-[USB attachment](https://learn.microsoft.com/en-us/windows/wsl/connect-usb),
-[pinned Microsoft build instructions](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.6.87.1/README.md),
-[kbuild module versioning](https://docs.kernel.org/kbuild/modules.html),
+[WSL source guard](https://github.com/microsoft/WSL/blob/master/src/windows/service/exe/WslCoreVm.cpp),
 [WSL configuration](https://learn.microsoft.com/en-us/windows/wsl/wsl-config),
-[USB cancellation codes](https://docs.kernel.org/driver-api/usb/error-codes.html).
+[systemd unit dependencies](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html),
+[USB attachment](https://learn.microsoft.com/en-us/windows/wsl/connect-usb),
+[pinned kernel build](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.6.87.1/README.md),
+[kbuild versioning](https://docs.kernel.org/kbuild/modules.html).

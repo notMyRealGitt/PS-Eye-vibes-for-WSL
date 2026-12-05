@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Legacy artifact utility, not used by the runtime-loader setup.
+# WSL 2.5.7 rejects kernelModules with the default kernel; do not deploy this
+# output as a module-only .wslconfig override.
 # Package a staged WSL module tree without mounting it or requiring root.
 set -euo pipefail
 
